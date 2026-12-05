@@ -1,10 +1,26 @@
 from banking_system import BankingSystem
+from collections import deque
+
 
 
 class BankingSystemImpl(BankingSystem):
 
     def __init__(self):
         self.accounts: dict[str, int] = {}
+        self.payments = {}
+        self.payment_count = 0
+        self.pending_cashback = deque()
+
+    def _process_cashback(self, timestamp: int):
+        """Process cashback refunds that are due."""
+
+        while self.pending_cashback and self.pending_cashback[0][0] <= timestamp:
+            due_time, payment_id = self.pending_cashback.popleft()
+            payment = self.payments[payment_id]
+
+            account_id = payment["account_id"]
+            self.accounts[account_id] += payment["cashback"]
+            payment["status"] = "CASHBACK_RECEIVED"
 
     def create_account(self, timestamp: int, account_id: str) -> bool:
         """
@@ -13,6 +29,9 @@ class BankingSystemImpl(BankingSystem):
         Returns `True` if the account was successfully created or
         `False` if an account with `account_id` already exists.
         """        
+        
+        self._process_cashback(timestamp)
+
         if account_id in self.accounts:
             return False
         self.accounts[account_id] = 0
@@ -26,7 +45,9 @@ class BankingSystemImpl(BankingSystem):
         been processed.
         If the specified account doesn't exist, should return
         `None`.
-        """        
+        """ 
+        self._process_cashback(timestamp)
+
         if account_id not in self.accounts:
             return None
         self.accounts[account_id] += amount
@@ -45,6 +66,8 @@ class BankingSystemImpl(BankingSystem):
           * Returns `None` if account `source_account_id` has
           insufficient funds to perform the transfer.
         """   
+        self._process_cashback(timestamp)
+
         if (
             source_account_id not in self.accounts
             or target_account_id not in self.accounts
@@ -56,3 +79,49 @@ class BankingSystemImpl(BankingSystem):
         self.accounts[source_account_id] -= amount
         self.accounts[target_account_id] += amount
         return self.accounts[source_account_id]
+
+    def pay(self, timestamp: int, account_id: str, amount: int) -> str | None:
+        """Withdraw money and schedule a 2% cashback refund."""
+
+        self._process_cashback(timestamp)
+
+        if account_id not in self.accounts:
+            return None
+
+        if self.accounts[account_id] < amount:
+            return None
+
+        self.accounts[account_id] -= amount
+
+        self.payment_count += 1
+        payment_id = f"payment{self.payment_count}"
+
+        cashback = amount * 2 // 100
+        due_time = timestamp + 86400000
+
+        self.payments[payment_id] = {
+            "account_id": account_id,
+            "cashback": cashback,
+            "status": "IN_PROGRESS"
+        }
+
+        self.pending_cashback.append((due_time, payment_id))
+        return payment_id
+
+    def get_payment_status(self, timestamp: int, account_id: str, payment: str) -> str | None:
+        """Return the current status of a payment."""
+        
+        self._process_cashback(timestamp)
+
+        if account_id not in self.accounts:
+            return None
+
+        if payment not in self.payments:
+            return None
+
+        record = self.payments[payment]
+
+        if record["account_id"] != account_id:
+            return None
+
+        return record["status"]
