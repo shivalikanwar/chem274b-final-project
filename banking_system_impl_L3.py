@@ -7,13 +7,17 @@ class BankingSystemImpl(BankingSystem):
 
     def __init__(self):
         self.accounts: dict[str, int] = {}
+        self.outgoing: dict[str, int] = {}
         self.payments = {}
-        self.payment_count = 0
+        self.payment_count: int = 0
         self.pending_cashback = deque()
 
-    def _process_cashback(self, timestamp: int):
-        """Process cashback refunds that are due."""
 
+    def _process_cashback(self, timestamp: int) -> None:
+        """
+        Process cashback refunds that are due at or before
+        the given timestamp and update the payment status.
+        """
         while self.pending_cashback and self.pending_cashback[0][0] <= timestamp:
             due_time, payment_id = self.pending_cashback.popleft()
             payment = self.payments[payment_id]
@@ -21,6 +25,7 @@ class BankingSystemImpl(BankingSystem):
             account_id = payment["account_id"]
             self.accounts[account_id] += payment["cashback"]
             payment["status"] = "CASHBACK_RECEIVED"
+
 
     def create_account(self, timestamp: int, account_id: str) -> bool:
         """
@@ -35,6 +40,7 @@ class BankingSystemImpl(BankingSystem):
         if account_id in self.accounts:
             return False
         self.accounts[account_id] = 0
+        self.outgoing[account_id] = 0
         return True
 
     def deposit(self, timestamp: int, account_id: str, amount: int) -> int | None:
@@ -78,11 +84,36 @@ class BankingSystemImpl(BankingSystem):
 
         self.accounts[source_account_id] -= amount
         self.accounts[target_account_id] += amount
+        self.outgoing[source_account_id] += amount
         return self.accounts[source_account_id]
 
-    def pay(self, timestamp: int, account_id: str, amount: int) -> str | None:
-        """Withdraw money and schedule a 2% cashback refund."""
+    
+    def top_spenders(self, timestamp: int, n: int) -> list[str]:
+        """
+        return the identifiers of the top n accounts with the
+        highest outgoing transactions
+        """
+        self._process_cashback(timestamp)
 
+        account_ids = sorted(self.outgoing)  # sort account ids in alphabetical order
+        account_ids.sort(key=self.outgoing.get, reverse=True)  # sort by transaction amount in descending order
+
+        identifiers = []
+
+        for account in account_ids[:n]:  # returns all identifiers if less than n accounts exist
+            transaction_amount = self.outgoing[account]
+            identifiers.append(f'{account}({transaction_amount})')
+
+        return identifiers
+
+    
+    def pay(self, timestamp: int, account_id: str, amount: int) -> str | None:
+        """
+        Should withdraw the given amount from the specified account
+        and schedule a 2% cashback refund after 24 hours.
+        Returns a unique payment identifier if successful or
+        `None` if the account doesn't exist or has insufficient funds.
+        """
         self._process_cashback(timestamp)
 
         if account_id not in self.accounts:
@@ -92,9 +123,10 @@ class BankingSystemImpl(BankingSystem):
             return None
 
         self.accounts[account_id] -= amount
+        self.outgoing[account_id] += amount
 
         self.payment_count += 1
-        payment_id = f"payment{self.payment_count}"
+        payment_id = f'payment{self.payment_count}'
 
         cashback = amount * 2 // 100
         due_time = timestamp + 86400000
@@ -108,9 +140,15 @@ class BankingSystemImpl(BankingSystem):
         self.pending_cashback.append((due_time, payment_id))
         return payment_id
 
+
+    
     def get_payment_status(self, timestamp: int, account_id: str, payment: str) -> str | None:
-        """Return the current status of a payment."""
-        
+        """
+        Should return the current status of the given payment.
+        Returns `None` if the account or payment doesn't exist,
+        or if the payment belongs to a different account.
+        Returns "IN_PROGRESS" or "CASHBACK_RECEIVED".
+        """
         self._process_cashback(timestamp)
 
         if account_id not in self.accounts:
